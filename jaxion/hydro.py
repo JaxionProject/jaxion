@@ -317,62 +317,19 @@ def hydro_fluxes_ideal(rho, vx, vy, vz, P, dt, dx, gamma):
 def slope_limiter(f, dx, f_dx, f_dy, f_dz):
     """
     Apply slope limiter to slopes (minmod)
+
+    Each slope s becomes s * clip(min(L/s, R/s), 0, 1), where L and R are the
+    one-sided differences, written without dividing by s:
+    sign(s) * max(0, min(|s|, sign(s) L, sign(s) R)). For the central slope this
+    is minmod(L, R).
     """
 
-    eps = 1.0e-12
-
-    # Keep a copy of the original slopes
-    orig_f_dx = f_dx
-    orig_f_dy = f_dy
-    orig_f_dz = f_dz
-
-    # Function to adjust the denominator safely
-    def adjust_denominator(denom):
-        denom_safe = jnp.where(
-            denom > 0, denom + eps, jnp.where(denom < 0, denom - eps, eps)
+    def limit(s, axis):
+        left = (f - jnp.roll(f, 1, axis=axis)) / dx
+        right = (jnp.roll(f, -1, axis=axis) - f) / dx
+        sign = jnp.sign(s)
+        return sign * jnp.maximum(
+            0.0, jnp.minimum(jnp.abs(s), jnp.minimum(sign * left, sign * right))
         )
-        return denom_safe
 
-    # For x-direction
-    denom = adjust_denominator(orig_f_dx)
-    num = (f - jnp.roll(f, 1, axis=0)) / dx
-    ratio = num / denom
-    limiter_left = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    num = -(f - jnp.roll(f, -1, axis=0)) / dx
-    ratio = num / denom  # Use the same adjusted denominator
-    limiter_right = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    # Take minimum of both limiters and apply to original slope
-    limiter = jnp.minimum(limiter_left, limiter_right)
-    f_dx = limiter * orig_f_dx
-
-    # For y-direction
-    denom = adjust_denominator(orig_f_dy)
-    num = (f - jnp.roll(f, 1, axis=1)) / dx
-    ratio = num / denom
-    limiter_left = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    num = -(f - jnp.roll(f, -1, axis=1)) / dx
-    ratio = num / denom
-    limiter_right = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    # Take minimum of both limiters and apply to original slope
-    limiter = jnp.minimum(limiter_left, limiter_right)
-    f_dy = limiter * orig_f_dy
-
-    # For z-direction
-    denom = adjust_denominator(orig_f_dz)
-    num = (f - jnp.roll(f, 1, axis=2)) / dx
-    ratio = num / denom
-    limiter_left = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    num = -(f - jnp.roll(f, -1, axis=2)) / dx
-    ratio = num / denom
-    limiter_right = jnp.maximum(0.0, jnp.minimum(1.0, ratio))
-
-    # Take minimum of both limiters and apply to original slope
-    limiter = jnp.minimum(limiter_left, limiter_right)
-    f_dz = limiter * orig_f_dz
-
-    return f_dx, f_dy, f_dz
+    return limit(f_dx, 0), limit(f_dy, 1), limit(f_dz, 2)
